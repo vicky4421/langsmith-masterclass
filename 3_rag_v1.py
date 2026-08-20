@@ -9,6 +9,11 @@ from langchain_community.vectorstores import FAISS
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableParallel, RunnablePassthrough, RunnableLambda
 from langchain_core.output_parsers import StrOutputParser
+from langchain.chat_models import init_chat_model
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
+import os
+
+os.environ['LANGCHAIN_PROJECT'] = 'Learning Langsmith - RAG V1'
 
 load_dotenv()  # expects OPENAI_API_KEY in .env
 
@@ -20,27 +25,38 @@ docs = loader.load()  # one Document per page
 
 # 2) Chunk
 splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=150)
-splits = splitter.split_documents(docs)
+splits = splitter.split_documents(docs[:5])
 
 # 3) Embed + index
-emb = OpenAIEmbeddings(model="text-embedding-3-small")
+# emb = OpenAIEmbeddings(model="text-embedding-3-small")
+emb = GoogleGenerativeAIEmbeddings(model="gemini-embedding-2-preview",
+                                   dimensions=300)
 vs = FAISS.from_documents(splits, emb)
 retriever = vs.as_retriever(search_type="similarity", search_kwargs={"k": 4})
 
 # 4) Prompt
 prompt = ChatPromptTemplate.from_messages([
-    ("system", "Answer ONLY from the provided context. If not found, say you don't know."),
-    ("human", "Question: {question}\n\nContext:\n{context}")
+    ("system",
+     "Answer ONLY from the provided context. If not found, say you don't know."
+     ), ("human", "Question: {question}\n\nContext:\n{context}")
 ])
 
 # 5) Chain
-llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
-def format_docs(docs): return "\n\n".join(d.page_content for d in docs)
+llm = init_chat_model('google_genai:gemini-3.1-flash-lite')
+
+
+def format_docs(docs):
+    return "\n\n".join(d.page_content for d in docs)
+
 
 parallel = RunnableParallel({
     "context": retriever | RunnableLambda(format_docs),
     "question": RunnablePassthrough()
 })
+
+CONFIG = {
+    'run_name': 'sequential chain',
+}
 
 chain = parallel | prompt | llm | StrOutputParser()
 
